@@ -19,8 +19,10 @@ if (!$productId) {
 
 $db = Database::getConnection();
 $db->prepare(
-    'INSERT INTO cart (user_id, product_id, quantity) VALUES (?, ?, ?)
-     ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)'
+    'INSERT INTO cart (user_id, product_id, quantity) VALUES (?, ?, ?) ' .
+    (Database::isPortable()
+        ? 'ON CONFLICT(user_id, product_id) DO UPDATE SET quantity = quantity + excluded.quantity'
+        : 'ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)')
 )->execute([$user['user_id'], $productId, $quantity]);
 
 echo json_encode(['success' => true, 'message' => 'Added to cart']);

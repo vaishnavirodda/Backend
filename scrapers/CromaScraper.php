@@ -12,7 +12,8 @@ class CromaScraper extends BaseScraper {
         $html = $res['html'];
 
         $xpath = $this->createXPath($html);
-        $results = [];
+        if (!$xpath) return [];
+        $results = $this->structuredOffers($xpath, 'Croma', 'https://www.croma.com');
 
         // Croma search results are often in JSON or specific tags
         // We'll try common CSS selectors for PLP

@@ -17,8 +17,9 @@ class RelianceDigitalScraper extends BaseScraper {
 
         $html = $response['html'];
 
-        $results = [];
         $xpath = $this->createXPath($html);
+        if (!$xpath) return [];
+        $results = $this->structuredOffers($xpath, 'Reliance Digital', 'https://www.reliancedigital.in');
         
         // Reliance Digital often uses div.sp__product or similar
         // Let's look for li.slider-item or div.plp__container
@@ -35,7 +36,8 @@ class RelianceDigitalScraper extends BaseScraper {
             if ($nameNode && $priceNode) {
                 $name = $this->cleanText($nameNode->textContent);
                 $price = $this->cleanPrice($priceNode->textContent);
-                $link = $linkNode ? "https://www.reliancedigital.in" . $linkNode->getAttribute('href') : "";
+                $link = $linkNode ? $linkNode->getAttribute('href') : "";
+                if (str_starts_with($link, '/')) $link = "https://www.reliancedigital.in" . $link;
 
                 if ($price > 0) {
                     $results[] = [

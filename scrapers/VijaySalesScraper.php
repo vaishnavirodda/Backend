@@ -2,11 +2,10 @@
 require_once __DIR__ . '/BaseScraper.php';
 
 class VijaySalesScraper extends BaseScraper {
-    private $searchUrl = "https://www.vijaysales.com/search/";
+    private $searchUrl = "https://www.vijaysales.com/search?q=";
 
     public function search($query) {
-        $slug = preg_replace('/[^a-z0-9]+/', '-', strtolower($query));
-        $url = $this->searchUrl . trim($slug, '-');
+        $url = $this->searchUrl . urlencode($query);
         $res = $this->fetchHTML($url);
         if (!$res) {
             return [];
@@ -14,7 +13,8 @@ class VijaySalesScraper extends BaseScraper {
         $html = $res['html'];
 
         $xpath = $this->createXPath($html);
-        $results = [];
+        if (!$xpath) return [];
+        $results = $this->structuredOffers($xpath, 'Vijay Sales', 'https://www.vijaysales.com');
 
         // Vijay Sales uses a specific structure for product items
         // Based on the HTML seen, it uses class "productcollection__item"
@@ -52,7 +52,7 @@ class VijaySalesScraper extends BaseScraper {
         }
 
         // Sort by price and take the best match (simplified: just take first for now)
-        return array_slice($results, 0, 5);
+        return $results;
     }
 
     public function scrape($url) {

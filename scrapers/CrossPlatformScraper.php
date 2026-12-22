@@ -18,111 +18,55 @@ class CrossPlatformScraper extends BaseScraper {
     // Public entry point
     // $skipPlatform: platform already scraped by the primary scraper
     // ------------------------------------------------------------------
-    public function searchAll($productName, $skipPlatform = '') {
-        $query   = $this->simplifyName($productName);
-        $results = [];
-        error_log("[CrossPlatform] Searching for: '$query' (skip: '$skipPlatform')");
-
-        // 1. Direct Scrapers (High Priority)
-        error_log("[CrossPlatform] Starting Direct Scrapers...");
-        if ($skipPlatform !== 'flipkart') {
-            $fk = $this->searchFlipkart($query);
-            if ($fk) $results[] = $fk;
-        }
-        if (!in_array($skipPlatform, ['amazon', 'amzn', 'amazon.in'])) {
-            $az = $this->searchAmazon($query);
-            if ($az) $results[] = $az;
-        }
-
-        // 2. Specific Scrapers (New additions)
-        if ($skipPlatform !== 'vijay sales') {
-            $vsScraper = new VijaySalesScraper();
-            $vsResults = $vsScraper->search($query);
-            if (!empty($vsResults)) {
-                $results = array_merge($results, $vsResults);
-            }
-        }
-
-        if ($skipPlatform !== 'reliance digital') {
-            $rdScraper = new RelianceDigitalScraper();
-            $rdResults = $rdScraper->search($query);
-            if (!empty($rdResults)) {
-                $results = array_merge($results, $rdResults);
-            }
-        }
-
-        if ($skipPlatform !== 'poorvika') {
-            $poorvikaScraper = new PoorvikaScraper();
-            $poorvikaResults = $poorvikaScraper->search($query);
-            if (!empty($poorvikaResults)) {
-                $results = array_merge($results, $poorvikaResults);
-            }
-        }
-
-        if ($skipPlatform !== 'iplanet') {
-            $iPlanetScraper = new iPlanetScraper();
-            $iPlanetResults = $iPlanetScraper->search($query);
-            if (!empty($iPlanetResults)) {
-                $results = array_merge($results, $iPlanetResults);
-            }
-        }
-
-        if ($skipPlatform !== 'croma') {
-            $cromaScraper = new CromaScraper();
-            $cromaResults = $cromaScraper->search($query);
-            if (!empty($cromaResults)) {
-                $results = array_merge($results, $cromaResults);
-            }
-        }
-
-        // 3. Price Aggregators (MySmartPrice / 91mobiles)
-        // This brings in a lot of "Design Info", "iPlanet", "Croma", etc.
+    public function searchAll($productName, $skipPlatform = '', $includeAggregators = true, $color = '', $ram = '') {
+        require_once __DIR__ . '/PhoneOffers.php';
         require_once __DIR__ . '/PriceAggregatorScraper.php';
-        $aggScraper = new PriceAggregatorScraper();
-        $aggResults = $aggScraper->searchAll($productName, $skipPlatform);
-        
-        if (!empty($aggResults)) {
-            $results = $this->mergeResults($results, $aggResults);
+        [$productName, $parsedColor, $parsedRam] = PhoneOffers::variant($productName);
+        $color = $color ?: $parsedColor;
+        $ram = $ram ?: $parsedRam;
+        $query = $this->simplifyName($productName);
+        if (preg_match('/\b\d+(GB|TB)$/i', $productName)) $query = $productName;
+        $jobs = [
+            'flipkart' => fn() => array_filter([$this->searchFlipkart($query, $color, $ram)]),
+            'amazon' => fn() => array_filter([$this->searchAmazon($query, $color, $ram)]),
+            'snapdeal' => fn() => array_filter([$this->searchSnapdeal($query)]),
+            'vijay sales' => fn() => (new VijaySalesScraper())->search($query),
+            'reliance digital' => fn() => (new RelianceDigitalScraper())->search($query),
+            'poorvika' => fn() => (new PoorvikaScraper())->search($query),
+            'croma' => fn() => (new CromaScraper())->search($query),
+        ];
+        if (preg_match('/apple|iphone|ipad|macbook|airpods/i', $query)) {
+            $jobs['iplanet'] = fn() => (new iPlanetScraper())->search($query);
         }
-
-        // 4. Snapdeal (Optional)
-        if ($skipPlatform !== 'snapdeal' && count($results) < 8) {
-            $sd = $this->searchSnapdeal($query);
-            if ($sd) $results[] = $sd;
+        if ($includeAggregators) {
+            $jobs += (new PriceAggregatorScraper())->jobsFor($query, $skipPlatform);
         }
-
-        error_log("[CrossPlatform] Found " . count($results) . " total real results");
-        
-        // Sort by price before returning
-        usort($results, function($a, $b) {
-            return $a['price'] <=> $b['price'];
-        });
-
+        $jobs += PhoneOffers::jobs($query, $color, $ram);
+        unset($jobs[strtolower($skipPlatform)]);
+        $results = [];
+        foreach (self::parallelSearch($jobs) as $offer) {
+            $link = $offer['link'] ?? '';
+            $store = strtolower(trim($offer['platform'] ?? ''));
+            if (!$store || $store === strtolower($skipPlatform) || ($offer['price'] ?? 0) < 10
+                || !filter_var($link, FILTER_VALIDATE_URL) || parse_url($link, PHP_URL_SCHEME) !== 'https'
+                || preg_match('~/(search|s|searchB)(?:/|[?]|$)~i', $link)
+                || preg_match('/out.of.stock|unavailable|sold.out/i', $offer['availability'] ?? '')) continue;
+            $title = $offer['productName'] ?? $offer['name'] ?? rawurldecode(parse_url($link, PHP_URL_PATH) ?? '');
+            if (!PhoneOffers::matches($query, $color, $ram, $title)) continue;
+            if (!isset($results[$store]) || $results[$store]['price'] > $offer['price']) $results[$store] = $offer;
+        }
+        error_log('[CrossPlatform] Matched stores: ' . implode(', ', array_keys($results)));
+        $results = array_values($results);
+        usort($results, fn($a,$b) => $a['price'] <=> $b['price']);
         return $results;
-    }
-
-    private function mergeResults(array $base, array $incoming): array {
-        foreach ($incoming as $item) {
-            $plat = strtolower($item['platform']);
-            $found = false;
-            foreach ($base as $existing) {
-                if (strtolower($existing['platform']) === $plat) {
-                    $found = true;
-                    break;
-                }
-            }
-            if (!$found) {
-                $base[] = $item;
-            }
-        }
-        return $base;
     }
 
     // ------------------------------------------------------------------
     // Flipkart search
     // ------------------------------------------------------------------
-    private function searchFlipkart($query) {
-        $url = 'https://www.flipkart.com/search?sort=popularity&q=' . rawurlencode($query);
+    private function searchFlipkart($query, $color, $ram = '', $specific = false) {
+        $term = $specific ? "$query $color" : $query;
+        $url = 'https://www.flipkart.com/search?sort=popularity&q=' . rawurlencode($term);
         $r   = $this->fetchHTML($url, 'https://www.google.com/search?q=' . rawurlencode("flipkart $query"));
         if (!$r) return null;
 
@@ -132,12 +76,40 @@ class CrossPlatformScraper extends BaseScraper {
         $link  = $url;
         $title = '';
 
+        // Match the price and URL within one product card, never across variants.
+        if ($xpath && preg_match('/\b\d+(?:GB|TB)$/i', $query)) {
+            $normalize = static function ($value) {
+                $words = trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower($value)));
+                return preg_replace('/(\d) (gb|tb)\b/', '$1$2', $words);
+            };
+            $required = explode(' ', $normalize($query . ' ' . $color));
+            foreach ($xpath->query('//a[contains(@href,"/p/")]') as $card) {
+                $href = $card->getAttribute('href');
+                if (!preg_match('~^/([^/?]+)/p/(itm[a-z0-9]+)\?[^#]*?\bpid=([a-z0-9]+)(?:&|$)~i', $href, $parts)) continue;
+                $tokens = explode(' ', $normalize($parts[1]));
+                if (array_diff($required, $tokens)) continue;
+                if (array_intersect(['plus','pro','ultra','max','fe','lite'], array_diff($tokens, $required))) continue;
+                if (!preg_match('/₹\s*([\d,]+(?:\.\d+)?)/u', $card->textContent, $amount)) continue;
+                $value = (float)str_replace(',', '', $amount[1]);
+                if ($value < 10) continue;
+                $name = $parts[1];
+                if (preg_match('/(\d+)\s*GB\s+RAM/i', $card->textContent, $memory)) $name .= ' '.$memory[1].'GB RAM';
+                if (!PhoneOffers::matches($query, $color, $ram, $name)) continue;
+                return [
+                    'productName' => $name,
+                    'platform' => 'Flipkart', 'price' => $value, 'currency' => 'INR',
+                    'link' => "https://www.flipkart.com/{$parts[1]}/p/{$parts[2]}?pid={$parts[3]}",
+                ];
+            }
+            return !$specific && $color ? $this->searchFlipkart($query, $color, $ram, true) : null;
+        }
+
         // JSON-LD on search page (sometimes present for first result)
         if (preg_match_all('/<script[^>]+type=["\']application\/ld\+json["\'][^>]*>(.*?)<\/script>/is', $html, $lms)) {
             foreach ($lms[1] as $lm) {
                 $d = @json_decode(trim($lm), true);
                 if (is_array($d)) {
-                    $items = $d['@type'] === 'ItemList' ? ($d['itemListElement'] ?? []) : [$d];
+                    $items = ($d['@type'] ?? '') === 'ItemList' ? ($d['itemListElement'] ?? []) : [$d];
                     foreach ($items as $item) {
                         $p = isset($item['item']) ? $item['item'] : $item;
                         if (isset($p['offers']['price'])) {
@@ -204,7 +176,7 @@ class CrossPlatformScraper extends BaseScraper {
     // ------------------------------------------------------------------
     // Amazon India search
     // ------------------------------------------------------------------
-    private function searchAmazon($query) {
+    private function searchAmazon($query, $color, $ram) {
         $url = 'https://www.amazon.in/s?k=' . rawurlencode($query);
         $r   = $this->fetchHTML($url, 'https://www.google.com/search?q=' . rawurlencode("amazon.in $query"));
         if (!$r) return null;
@@ -214,37 +186,19 @@ class CrossPlatformScraper extends BaseScraper {
         $price = 0.0;
         $link  = $url;
 
-        // XPath: first search result price
-        $priceText = $this->xpathFirst($xpath, [
-            "//span[contains(@class,'a-price-whole')]",
-            "//span[contains(@class,'a-offscreen')]",
-        ]);
-        $price = $this->cleanPrice($priceText);
-
-        // Try to get link
-        $hrefText = $this->xpathAttr($xpath, [
-            "//h2[contains(@class,'a-text-normal')]//a/@href",
-            "//h2/a/@href",
-        ]);
-        if (!empty($hrefText)) {
-            $link = (strpos($hrefText, 'http') === 0) ? $hrefText : 'https://www.amazon.in' . $hrefText;
+        if (!$xpath) return null;
+        foreach ($xpath->query('//*[@data-component-type="s-search-result"][@data-asin]') as $card) {
+            $asin = $card->getAttribute('data-asin');
+            if (!preg_match('/^[A-Z0-9]{10}$/', $asin)) continue;
+            $title = $this->cleanText($xpath->evaluate('string(.//h2)', $card));
+            if (!PhoneOffers::matches($query, $color, $ram, $title)) continue;
+            $price = $this->cleanPrice($xpath->evaluate('string(.//span[contains(@class,"a-price-whole")])', $card));
+            if ($price >= 10) return [
+                'platform'=>'Amazon', 'productName'=>$title, 'price'=>$price,
+                'currency'=>'INR', 'link'=>'https://www.amazon.in/dp/'.$asin,
+            ];
         }
-
-        // Regex fallback
-        if ($price < 10 && preg_match('/"priceAmount"\s*:\s*"([\d,]+)"/i', $html, $m)) {
-            $price = floatval(str_replace(',', '', $m[1]));
-        }
-
-        // Reject obviously bogus prices (min ₹10)
-        if ($price < 10) return null;
-        error_log("[CrossPlatform/Amazon] price=$price");
-        return [
-            'platform'     => 'Amazon',
-            'price'        => $price,
-            'currency'     => 'INR',
-            'availability' => 'In Stock',
-            'link'         => $link,
-        ];
+        return null;
     }
 
     // ------------------------------------------------------------------

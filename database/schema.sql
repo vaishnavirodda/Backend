@@ -1,5 +1,5 @@
 -- ============================================================
--- PricePlot Database Schema
+-- PriceLens Database Schema
 -- Run: mysql -u root -p < schema.sql
 -- ============================================================
 
@@ -146,6 +146,16 @@ CREATE TABLE IF NOT EXISTS scrape_requests (
 -- ============================================================
 -- 9. FLASH DEALS  (static fixture data managed from DB)
 -- ============================================================
+CREATE TABLE IF NOT EXISTS search_history (
+    history_id INT PRIMARY KEY AUTO_INCREMENT,
+    user_id INT NOT NULL,
+    product_id INT NOT NULL,
+    searched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(product_id) ON DELETE CASCADE,
+    UNIQUE KEY unique_search (user_id, product_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS flash_deals (
     deal_id        INT PRIMARY KEY AUTO_INCREMENT,
     title          VARCHAR(255)  NOT NULL,

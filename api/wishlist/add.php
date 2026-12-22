@@ -30,7 +30,8 @@ if (!$check->fetch()) {
 }
 
 $stmt = $db->prepare(
-    'INSERT IGNORE INTO wishlist (user_id, product_id, target_price, alert_enabled) VALUES (?, ?, ?, 1)'
+    (Database::isPortable() ? 'INSERT OR IGNORE' : 'INSERT IGNORE') .
+    ' INTO wishlist (user_id, product_id, target_price, alert_enabled) VALUES (?, ?, ?, 1)'
 );
 $stmt->execute([$user['user_id'], $productId, $targetPrice]);
 

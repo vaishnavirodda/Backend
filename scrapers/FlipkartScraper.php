@@ -5,6 +5,16 @@ require_once __DIR__ . '/BaseScraper.php';
 class FlipkartScraper extends BaseScraper {
 
     public function scrape($url) {
+        $path = parse_url($url, PHP_URL_PATH) ?? '';
+        if (in_array(strtolower(parse_url($url, PHP_URL_HOST) ?? ''), ['flipkart.com', 'www.flipkart.com'], true)
+            && preg_match('~^/([^/]+)/p/itm[a-z0-9]+/?$~i', $path, $item)) {
+            // Keep the selected variant and drop tracking parameters from shared links.
+            parse_str(parse_url($url, PHP_URL_QUERY) ?? '', $query);
+            if (is_string($query['pid'] ?? null) && preg_match('/^[a-z0-9]+$/i', $query['pid'])) {
+                $url = 'https://www.flipkart.com' . $path . '?pid=' . $query['pid'];
+            }
+            $slugName = str_replace('-', ' ', rawurldecode($item[1]));
+        }
         error_log("[FlipkartScraper] Scraping: $url");
 
         $response = $this->fetchHTML($url, 'https://www.google.com/search?q=flipkart');
@@ -90,7 +100,7 @@ class FlipkartScraper extends BaseScraper {
             'price'        => $price,
             'currency'     => 'INR',
             'availability' => $availability,
-            'productName'  => $productName ?: 'Flipkart Product',
+            'productName'  => $productName ?: ($slugName ?? 'Flipkart Product'),
             'productImage' => $productImage ?: null,
             'link'         => $finalUrl,
         ];
