@@ -1,0 +1,2 @@
+dd906073cb3c2692e69c97045447ee3aafc969ffbb12aa36362366ecbc5fc4e9  PriceLens.apk
+965eb4614311d5bfc8a8aa4f9337e879dcb5d7abfd91055cf5093432d034488d  PriceLens-Portable.zip

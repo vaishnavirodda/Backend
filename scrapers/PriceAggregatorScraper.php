@@ -20,14 +20,17 @@ class PriceAggregatorScraper extends BaseScraper {
         // Primary: MySmartPrice
         $prices = $this->searchMySmartPrice($query, $skipPlatform);
 
-        // If fewer than 2 stores found, supplement with 91mobiles
-        if (count($prices) < 2) {
-            $mob    = $this->search91Mobiles($query, $skipPlatform);
-            $prices = $this->merge($prices, $mob);
-        }
+        $prices = $this->merge($prices, $this->search91Mobiles($query, $skipPlatform));
 
         error_log("[Aggregator] final count=" . count($prices));
         return $prices;
+    }
+
+    public function jobsFor($query, $skip) {
+        return [
+            'mysmartprice' => fn() => $this->searchMySmartPrice($query, $skip),
+            '91mobiles' => fn() => $this->search91Mobiles($query, $skip),
+        ];
     }
 
     // =========================================================================

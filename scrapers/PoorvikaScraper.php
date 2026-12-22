@@ -16,9 +16,8 @@ class PoorvikaScraper extends BaseScraper {
 
         $html = $response['html'];
 
-        $results = [];
         $xpath = $this->createXPath($html);
-        $results = [];
+        $results = $this->structuredOffers($xpath, 'Poorvika', 'https://www.poorvika.com');
 
         if (!$xpath) {
             // Regex Fallback (Partial)
@@ -27,7 +26,7 @@ class PoorvikaScraper extends BaseScraper {
                 $link = "https://www.poorvika.com" . $m[1];
                 $name = $this->cleanText($m[2]);
                 $price = $this->cleanPrice($m[3]);
-                if ($price > 0 && stripos($name, 'iPhone 15') !== false) {
+                if ($price > 0 && $name !== '') {
                     $results[] = [
                         'platform' => 'Poorvika',
                         'productName' => $name,
@@ -57,7 +56,7 @@ class PoorvikaScraper extends BaseScraper {
                     $link = "https://www.poorvika.com" . $link;
                 }
 
-                if ($price > 0 && stripos($name, 'iPhone 15') !== false) {
+                if ($price > 0 && $name !== '') {
                     $results[] = [
                         'platform' => 'Poorvika',
                         'productName' => $name,

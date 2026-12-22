@@ -36,7 +36,7 @@ if (empty($authToken)) {
     $authToken = bin2hex(random_bytes(32));
 }
 
-$db->prepare('UPDATE users SET auth_token = ?, last_login = NOW() WHERE user_id = ?')
+$db->prepare('UPDATE users SET auth_token = ?, last_login = CURRENT_TIMESTAMP WHERE user_id = ?')
    ->execute([$authToken, $user['user_id']]);
 
 echo json_encode([

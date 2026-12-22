@@ -20,8 +20,8 @@ require_once __DIR__ . '/../../scrapers/CromaScraper.php';
 require_once __DIR__ . '/../../scrapers/PriceAggregatorScraper.php';
 require_once __DIR__ . '/../../scrapers/CrossPlatformScraper.php';
 
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('log_errors', 1);
 error_reporting(E_ALL);
 
 ini_set('memory_limit', '512M');
@@ -80,14 +80,14 @@ $urlHash = hash('sha256', $productUrl);
 // ----- Cache check -----
 if (!$forceRefresh) {
     $cacheStmt = $db->prepare(
-        'SELECT scraped_data FROM price_cache WHERE url_hash = ? AND (expires_at IS NULL OR expires_at > NOW())'
+        'SELECT scraped_data FROM price_cache WHERE url_hash = ? AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)'
     );
     $cacheStmt->execute([$urlHash]);
     $cached = $cacheStmt->fetch();
-    if ($cached) {
+    $data = $cached ? json_decode($cached['scraped_data'], true) : null;
+    if (($data['comparisonVersion'] ?? 0) === 2 && !empty($data['productName'])) {
         $db->prepare('UPDATE price_cache SET hit_count = hit_count + 1 WHERE url_hash = ?')
            ->execute([$urlHash]);
-        $data              = json_decode($cached['scraped_data'], true);
         $data['fromCache'] = true;
         echo json_encode(['success' => true, 'data' => $data]);
         exit;
@@ -130,7 +130,11 @@ if (!$productName) {
     // Guess from URL path
     $path = parse_url($productUrl, PHP_URL_PATH);
     $slug = trim($path, '/');
-    if (strpos($slug, 'dp/') !== false) {
+    if ($platform === 'amazon' && !preg_match('~^/([^/]+-[^/]+)/dp/~i', $path)) {
+        http_response_code(502);
+        echo json_encode(['success' => false, 'error' => $primary['error'] ?? 'Amazon did not return product details.']);
+        exit;
+    } elseif (strpos($slug, 'dp/') !== false) {
         $parts = explode('/', $slug);
         $productName = str_replace('-', ' ', $parts[0]);
     } else {
@@ -153,29 +157,9 @@ if ($primary['success'] && isset($primary['price'])) {
 }
 
 // ----- Cross-platform search -----
-// Primary: use price-comparison aggregators (MySmartPrice / 91mobiles)
-// They return Amazon, Flipkart, Croma, TataCliq, Vijay Sales, etc. in one page.
-// Fallback: direct per-platform search (CrossPlatformScraper) when aggregator yields < 2 results.
+// Query direct stores and aggregators together, even when two prices are already available.
 try {
-    $aggScraper = new PriceAggregatorScraper();
-    $extras     = $aggScraper->searchAll($productName, $platform);
-
-    // If aggregator found fewer than 2 stores, supplement with direct scraper
-    if (count($extras) < 2) {
-        error_log('[fetch_product] aggregator got ' . count($extras) . ' results, trying CrossPlatformScraper');
-        $crossScraper  = new CrossPlatformScraper();
-        $crossExtras   = $crossScraper->searchAll($productName, $platform);
-        // Merge (keep lowest price per platform)
-        $extrasMap = [];
-        foreach ($extras      as $e) { $extrasMap[strtolower($e['platform'])] = $e; }
-        foreach ($crossExtras  as $e) {
-            $k = strtolower($e['platform']);
-            if (!isset($extrasMap[$k]) || $e['price'] < $extrasMap[$k]['price']) {
-                $extrasMap[$k] = $e;
-            }
-        }
-        $extras = array_values($extrasMap);
-    }
+    $extras = (new CrossPlatformScraper())->searchAll($productName, $platform);
 
     foreach ($extras as $ex) {
         if (empty($productImage) && !empty($ex['image'])) {
@@ -261,7 +245,7 @@ if ($existing) {
     $productId = (int)$existing['product_id'];
     $db->prepare(
         'UPDATE products SET product_name = ?, product_image_url = ?,
-         last_scraped_at = NOW(), scrape_count = scrape_count + 1 WHERE product_id = ?'
+         last_scraped_at = CURRENT_TIMESTAMP, scrape_count = scrape_count + 1 WHERE product_id = ?'
     )->execute([$productName, $productImage, $productId]);
 } else {
     $ins = $db->prepare(
@@ -289,6 +273,7 @@ foreach ($prices as $pe) {
 
 // ----- Build response -----
 $responseData = [
+    'comparisonVersion' => 2,
     'productId'      => $productId,
     'productName'    => $productName,
     'productImage'   => $productImage,
@@ -306,12 +291,17 @@ $responseData = [
 
 // ----- Cache (1 hour) -----
 $db->prepare(
+    Database::isPortable() ?
+    "INSERT INTO price_cache (url_hash, scraped_data, expires_at)
+     VALUES (?, ?, datetime('now', '+1 hour'))
+     ON CONFLICT(url_hash) DO UPDATE SET scraped_data=excluded.scraped_data,
+     expires_at=excluded.expires_at, cached_at=CURRENT_TIMESTAMP, hit_count=0" :
     'INSERT INTO price_cache (url_hash, scraped_data, expires_at)
-     VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))
+     VALUES (?, ?, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 1 HOUR))
      ON DUPLICATE KEY UPDATE
        scraped_data = VALUES(scraped_data),
        expires_at   = VALUES(expires_at),
-       cached_at    = NOW(),
+       cached_at    = CURRENT_TIMESTAMP,
        hit_count    = 0'
 )->execute([$urlHash, json_encode($responseData)]);
 

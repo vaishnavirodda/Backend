@@ -11,6 +11,20 @@ class AmazonScraper extends BaseScraper {
         if (!$response) {
             return ['success' => false, 'error' => 'Failed to load Amazon page'];
         }
+        $result = $this->parseProduct($response, $url);
+        // Short links sometimes resolve to an incomplete product page.
+        $resolved = $response['finalUrl'] ?? $url;
+        if (!$result['success'] && preg_match('~^https://(?:www\.)?amazon\.in/(?:[^/?]+/)?(?:dp|gp/product)/([A-Z0-9]{10})(?:[/?#]|$)~i', $resolved, $match)) {
+            $canonical = 'https://www.amazon.in/dp/' . $match[1];
+            if ($canonical !== $url && ($retry = $this->fetchHTML($canonical))) {
+                $second = $this->parseProduct($retry, $canonical);
+                if (!empty($second['productName'])) return $second;
+            }
+        }
+        return $result;
+    }
+
+    private function parseProduct($response, $url) {
         $html     = $response['html'];
         $finalUrl = $response['finalUrl'] ?? $url;
 
@@ -94,10 +108,16 @@ class AmazonScraper extends BaseScraper {
         // --- 4) Product name fallback ---
         if (empty($productName)) {
             $productName = $this->cleanText($this->xpathFirst($xpath, [
-                "//span[@id='productTitle']",
+                "//*[@id='productTitle']",
                 "//h1[@id='title']//span",
                 "//h1[contains(@class,'product-title')]",
+                "//meta[@property='og:title']/@content",
+                "//title",
             ]));
+        }
+        $productName = trim(preg_replace('/\s*[:|–-]\s*Amazon\.in\b.*$/iu', '', $productName));
+        if (!$productName || preg_match('/^(?:Amazon(?:\.in|\.com)?|Amazon Product|Robot Check|Sign In|Sorry|Access Denied)$/i', $productName)) {
+            return ['success' => false, 'error' => 'Amazon did not return a product title. Try the direct product link.'];
         }
 
         // --- 5) Product image fallback ---
@@ -132,7 +152,7 @@ class AmazonScraper extends BaseScraper {
         error_log("[AmazonScraper] success=$success price=$price name=" . substr($productName, 0, 50));
 
         if (!$success) {
-            return ['success' => false, 'error' => 'Could not extract price from Amazon page (possible bot-check)'];
+            return ['success' => false, 'productName' => $productName, 'error' => 'Could not extract price from Amazon page'];
         }
         return [
             'success'      => true,
@@ -140,7 +160,7 @@ class AmazonScraper extends BaseScraper {
             'price'        => $price,
             'currency'     => 'INR',
             'availability' => $availability,
-            'productName'  => $productName  ?: 'Amazon Product',
+            'productName'  => $productName,
             'productImage' => $productImage ?: null,
             'link'         => $finalUrl,
         ];

@@ -39,6 +39,9 @@ foreach ($tracked as $productId) {
 
     // Fetch yesterday's best price (min price across platforms)
     $yestStmt = $db->prepare(
+        Database::isPortable() ?
+        "SELECT MIN(price) FROM prices WHERE product_id = ?
+         AND scraped_at BETWEEN datetime('now', '-2 days') AND datetime('now', '-1 day')" :
         'SELECT MIN(price) AS min_price FROM prices
          WHERE product_id = ?
            AND scraped_at BETWEEN DATE_SUB(NOW(), INTERVAL 2 DAY) AND DATE_SUB(NOW(), INTERVAL 1 DAY)'
@@ -46,7 +49,11 @@ foreach ($tracked as $productId) {
     $yestStmt->execute([$productId]);
     $yesterday = $yestStmt->fetchColumn();
 
-    // Call the scraper for today's prices
+    if (Database::isPortable()) {
+        require_once __DIR__ . '/../../helpers/portable_prices.php';
+        $scraped = portablePrices($product['original_url']);
+    } else {
+    // Use the configured external service on the original MySQL installation.
     $ch      = curl_init(SCRAPER_URL);
     $payload = json_encode(['productUrl' => $product['original_url']]);
     curl_setopt_array($ch, [
@@ -63,6 +70,7 @@ foreach ($tracked as $productId) {
 
     if ($httpCode !== 200 || !$response) continue;
     $scraped = json_decode($response, true);
+    }
     if (!($scraped['success'] ?? false) || empty($scraped['prices'])) continue;
 
     // Insert today's prices

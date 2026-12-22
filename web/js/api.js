@@ -1,4 +1,4 @@
-export const BASE_URL = '/price_plot';
+export const BASE_URL = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
 
 function getToken() {
     return localStorage.getItem('auth_token');

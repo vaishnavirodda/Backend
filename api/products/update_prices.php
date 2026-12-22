@@ -58,7 +58,7 @@ foreach ($prices as $p) {
 }
 
 // Also update the product's last_scraped_at timestamp
-$db->prepare('UPDATE products SET last_scraped_at = NOW() WHERE product_id = ?')
+$db->prepare('UPDATE products SET last_scraped_at = CURRENT_TIMESTAMP WHERE product_id = ?')
    ->execute([$productId]);
 
 // Invalidate the cache so the next fetch_product.php call returns fresh data

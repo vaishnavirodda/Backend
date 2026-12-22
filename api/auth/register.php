@@ -47,7 +47,7 @@ $passwordHash = password_hash($password, PASSWORD_BCRYPT);
 $authToken    = bin2hex(random_bytes(32));
 
 $stmt = $db->prepare(
-    'INSERT INTO users (username, email, password_hash, auth_token, last_login) VALUES (?, ?, ?, ?, NOW())'
+    'INSERT INTO users (username, email, password_hash, auth_token, last_login) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)'
 );
 $stmt->execute([$username, $email, $passwordHash, $authToken]);
 $userId = $db->lastInsertId();
